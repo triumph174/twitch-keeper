@@ -156,11 +156,15 @@ class MainActivity : AppCompatActivity() {
             domStorageEnabled = true
             databaseEnabled = true
             mediaPlaybackRequiresUserGesture = false
+            javaScriptCanOpenWindowsAutomatically = true
+            // 开启双指缩放，隐藏原生 +/- 按钮
+            setSupportZoom(true)
+            builtInZoomControls = true
+            displayZoomControls = false
             useWideViewPort = true
             loadWithOverviewMode = true
             cacheMode = WebSettings.LOAD_DEFAULT
-            // 使用桌面端 Chrome UA，方便 Twitch 完整渲染画质选择菜单和 Drops 背包
-            userAgentString = DESKTOP_UA
+            userAgentString = resolveUserAgent(this@MainActivity, webView.settings.userAgentString)
         }
 
         val bridge = TwitchJsBridge(
@@ -243,13 +247,15 @@ class MainActivity : AppCompatActivity() {
             "自动切换最低画质（160p 省流）",
             "自动静音播放器",
             "自动扫描并领取 Drops 掉宝",
-            "启用 24 小时 WakeLock 自动续期保活"
+            "启用 24 小时 WakeLock 自动续期保活",
+            "使用桌面版网页（关掉则用手机版，登录/搜索更稳）"
         )
         val checked = booleanArrayOf(
             prefs.getBoolean(KeeperService.KEY_LOW_QUALITY, true),
             prefs.getBoolean(KeeperService.KEY_AUTO_MUTE, true),
             prefs.getBoolean(KeeperService.KEY_AUTO_CLAIM_DROPS, true),
-            prefs.getBoolean(KeeperService.KEY_WAKELOCK_ENABLED, true)
+            prefs.getBoolean(KeeperService.KEY_WAKELOCK_ENABLED, true),
+            prefs.getBoolean(KEY_USE_DESKTOP_UA, false)
         )
 
         MaterialAlertDialogBuilder(this)
@@ -258,14 +264,27 @@ class MainActivity : AppCompatActivity() {
                 checked[which] = isChecked
             }
             .setPositiveButton("保存并生效") { _, _ ->
+                val uaChanged = prefs.getBoolean(KEY_USE_DESKTOP_UA, false) != checked[4]
                 prefs.edit()
                     .putBoolean(KeeperService.KEY_LOW_QUALITY, checked[0])
                     .putBoolean(KeeperService.KEY_AUTO_MUTE, checked[1])
                     .putBoolean(KeeperService.KEY_AUTO_CLAIM_DROPS, checked[2])
                     .putBoolean(KeeperService.KEY_WAKELOCK_ENABLED, checked[3])
+                    .putBoolean(KEY_USE_DESKTOP_UA, checked[4])
                     .apply()
                 if (isRunning) {
                     KeeperService.setWakeLockEnabled(this, checked[3])
+                }
+                if (uaChanged) {
+                    streamWebView.settings.userAgentString = resolveUserAgent(
+                        this,
+                        WebSettings.getDefaultUserAgent(this)
+                    )
+                    dropsWebView.settings.userAgentString = resolveUserAgent(
+                        this,
+                        WebSettings.getDefaultUserAgent(this)
+                    )
+                    streamWebView.reload()
                 }
                 Toast.makeText(this, "已保存，刷新直播间后新设置立即生效", Toast.LENGTH_SHORT).show()
             }
@@ -293,6 +312,21 @@ class MainActivity : AppCompatActivity() {
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
+    }
+
+    private fun resolveUserAgent(context: Context, defaultUa: String): String {
+        val prefs = context.getSharedPreferences(KeeperService.PREFS_NAME, Context.MODE_PRIVATE)
+        val useDesktop = prefs.getBoolean(KEY_USE_DESKTOP_UA, false)
+        // 移除 "; wv" 标记，但保留手机真实的 Chromium 版本号，避免 UA 与 Client Hints 冲突
+        val cleanMobileUa = defaultUa
+            .replace("; wv", "")
+            .replace("Version/4.0 ", "")
+        if (!useDesktop) {
+            return cleanMobileUa
+        }
+        val chromeMatch = Regex("Chrome/([\\d.]+)").find(defaultUa)
+        val chromeVersion = chromeMatch?.groupValues?.get(1) ?: "131.0.0.0"
+        return "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$chromeVersion Safari/537.36"
     }
 
     private fun normalizeUrl(raw: String): String {
@@ -326,7 +360,6 @@ class MainActivity : AppCompatActivity() {
         private const val DEFAULT_TWITCH_URL = "https://www.twitch.tv/"
         private const val DROPS_INVENTORY_URL = "https://www.twitch.tv/drops/inventory"
         private const val DROPS_POLL_INTERVAL_MS = 5 * 60 * 1000L
-        private const val DESKTOP_UA =
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+        private const val KEY_USE_DESKTOP_UA = "use_desktop_ua"
     }
 }

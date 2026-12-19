@@ -65,8 +65,8 @@ object OriginOSGuideHelper {
             context = activity,
             parent = container,
             title = "2. 允许后台高耗电",
-            desc = "路径：设置 → 电池 → 后台耗电管理 → 本应用 → 允许后台高耗电。",
-            btnText = "跳转后台耗电设置"
+            desc = "路径：设置 → 电池 → 后台耗电管理 → 搜“TwitchKeeper”→ 允许后台高耗电。（注：安卓系统禁止第三方 App 自动滚动系统设置列表）",
+            btnText = "跳转后台耗电管理"
         ) {
             openHighPowerSettings(activity)
         }
@@ -76,8 +76,8 @@ object OriginOSGuideHelper {
             context = activity,
             parent = container,
             title = "3. 允许自启动",
-            desc = "路径：i管家 → 应用管理 → 权限管理 → 自启动 → 开启本应用。",
-            btnText = "跳转自启动设置"
+            desc = "路径：i管家 → 应用管理 → 权限管理 → 自启动 → 搜索并开启“TwitchKeeper”。",
+            btnText = "跳转自启动管理"
         ) {
             openAutoStartSettings(activity)
         }
@@ -199,24 +199,27 @@ object OriginOSGuideHelper {
     fun openHighPowerSettings(context: Context) {
         val pkg = context.packageName
         val candidates = listOf(
-            // vivo / iQOO 常见后台高耗电页面
+            // vivo / iQOO 后台高耗电管理页（附带包名参数供支持的 ROM 定位）
             Intent().apply {
                 component = ComponentName(
                     "com.vivo.abe",
                     "com.vivo.applicationbehaviorengineer.ui.ExcessivePowerManagerActivity"
                 )
+                putPackageHints(this, pkg)
             },
             Intent().apply {
                 component = ComponentName(
                     "com.iqoo.powersaving",
                     "com.iqoo.powersaving.PowerSavingManagerActivity"
                 )
+                putPackageHints(this, pkg)
             },
             Intent().apply {
                 component = ComponentName(
                     "com.vivo.permissionmanager",
                     "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"
                 )
+                putPackageHints(this, pkg)
             },
             Intent(Intent.ACTION_POWER_USAGE_SUMMARY),
             Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
@@ -225,7 +228,7 @@ object OriginOSGuideHelper {
         launchWithFallback(
             context,
             candidates,
-            "请手动前往：设置 → 电池 → 后台耗电管理 → 允许后台高耗电"
+            "请手动前往：设置 → 电池 → 后台耗电管理 → 搜 TwitchKeeper"
         )
     }
 
@@ -241,12 +244,14 @@ object OriginOSGuideHelper {
                     "com.vivo.permissionmanager",
                     "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"
                 )
+                putPackageHints(this, pkg)
             },
             Intent().apply {
                 component = ComponentName(
                     "com.vivo.permissionmanager",
                     "com.vivo.permissionmanager.activity.PurviewTabActivity"
                 )
+                putPackageHints(this, pkg)
             },
             // 旧版 i管家 自启动
             Intent().apply {
@@ -254,20 +259,28 @@ object OriginOSGuideHelper {
                     "com.iqoo.secure",
                     "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity"
                 )
+                putPackageHints(this, pkg)
             },
             Intent().apply {
                 component = ComponentName(
                     "com.iqoo.secure",
                     "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager"
                 )
+                putPackageHints(this, pkg)
             },
             buildAppDetailsIntent(pkg)
         )
         launchWithFallback(
             context,
             candidates,
-            "请手动前往：i管家 → 应用管理 → 权限管理 → 自启动"
+            "请手动前往：i管家 → 应用管理 → 权限管理 → 自启动 → 搜 TwitchKeeper"
         )
+    }
+
+    private fun putPackageHints(intent: Intent, pkg: String) {
+        intent.putExtra("packagename", pkg)
+        intent.putExtra("package", pkg)
+        intent.putExtra(Intent.EXTRA_PACKAGE_NAME, pkg)
     }
 
     /**

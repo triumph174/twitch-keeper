@@ -57,6 +57,12 @@
     safeBridgeCall('notifyDropClaimed', detail);
   }
 
+  function reportDropsSummary(items) {
+    try {
+      safeBridgeCall('reportDropsSummary', JSON.stringify(items || []));
+    } catch (_) {}
+  }
+
   // 2. 防后台暂停：伪装页面始终可见，并在捕获阶段拦截失焦/可见性事件
   function installAntiPause() {
     try {
@@ -640,6 +646,66 @@
       }, CLICK_GAP_MS);
     }
 
+    function collectDropsSummary() {
+      const results = [];
+      const seen = new Set();
+      try {
+        // 优先查找包含百分比或领取按钮的 Drops 卡片
+        const candidates = document.querySelectorAll(
+          '[data-test-selector="awarded-drop__drop-name"], [data-a-target*="drop"], .tw-progress-bar, button, [role="progressbar"]'
+        );
+        for (let i = 0; i < candidates.length; i++) {
+          const el = candidates[i];
+          if (!el || !isVisible(el)) continue;
+
+          // 向上回溯 3~5 层找卡片容器
+          let card = el;
+          for (let d = 0; d < 4 && card.parentElement; d++) {
+            const txt = getNormalizedText(card);
+            if (txt.length >= 6 && txt.length <= 260 && (/%|claim|领取|領取|progress|进度|進度/i.test(txt))) {
+              break;
+            }
+            card = card.parentElement;
+          }
+
+          const cardText = getNormalizedText(card);
+          if (!cardText || cardText.length < 4 || cardText.length > 300) continue;
+
+          const pctMatch = cardText.match(/(\d{1,3})\s*%/);
+          const hasClaimBtn = /(claim now|claim|立即领取|领取|立即領取|領取)/i.test(cardText);
+          const isClaimed = /(claimed|已领取|已領取)/i.test(cardText) && !hasClaimBtn;
+          if (!pctMatch && !hasClaimBtn && !isClaimed) continue;
+
+          // 抽取标题
+          let name = '';
+          const titleNodes = card.querySelectorAll('h1, h2, h3, h4, p, span');
+          for (let j = 0; j < titleNodes.length; j++) {
+            const t = getNormalizedText(titleNodes[j]);
+            if (
+              t &&
+              t.length >= 2 &&
+              t.length <= 60 &&
+              !/^(claim now|claim|立即领取|领取|立即領取|領取|claimed|已领取|\d+\s*%|of\s+\d+|剩余.*|progress)$/i.test(t)
+            ) {
+              name = t;
+              break;
+            }
+          }
+          if (!name) continue;
+
+          const progress = pctMatch ? (pctMatch[1] + '%') : (hasClaimBtn ? '100%' : '');
+          const status = hasClaimBtn ? '可领取' : (isClaimed ? '已领取' : '进行中');
+          const key = name + '|' + progress + '|' + status;
+          if (seen.has(key)) continue;
+          seen.add(key);
+
+          results.push({ name: name, progress: progress, status: status });
+          if (results.length >= 20) break;
+        }
+      } catch (_) {}
+      return results;
+    }
+
     function finishDropsScan() {
       if (finished) return;
       finished = true;
@@ -647,6 +713,7 @@
         if (scanTimer) clearInterval(scanTimer);
       } catch (_) {}
 
+      reportDropsSummary(collectDropsSummary());
       if (totalClaimed === 0) {
         reportStatus('Drops 检查完成：暂无可领奖励');
       } else {
@@ -659,6 +726,8 @@
 
       const elapsed = Date.now() - startTime;
       try {
+        reportDropsSummary(collectDropsSummary());
+
         const allButtons = document.querySelectorAll('button');
         const claimable = [];
         for (let i = 0; i < allButtons.length; i++) {

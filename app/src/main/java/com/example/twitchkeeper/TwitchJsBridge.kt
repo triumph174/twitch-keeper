@@ -9,7 +9,8 @@ import android.webkit.JavascriptInterface
 class TwitchJsBridge(
     private val onStatus: (String) -> Unit,
     private val onRequestReload: (String) -> Unit,
-    private val onDropClaimed: (String) -> Unit
+    private val onDropClaimed: (String) -> Unit,
+    private val onDropsSummary: (String) -> Unit = {}
 ) {
     @JavascriptInterface
     fun reportStatus(message: String) {
@@ -24,5 +25,10 @@ class TwitchJsBridge(
     @JavascriptInterface
     fun notifyDropClaimed(detail: String) {
         onDropClaimed(detail)
+    }
+
+    @JavascriptInterface
+    fun reportDropsSummary(jsonArray: String) {
+        onDropsSummary(jsonArray)
     }
 }

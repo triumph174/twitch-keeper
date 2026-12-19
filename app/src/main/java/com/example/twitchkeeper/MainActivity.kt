@@ -6,6 +6,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.os.Build
@@ -21,27 +22,49 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.json.JSONArray
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var streamWebView: WebView
     private lateinit var dropsWebView: WebView
+    private lateinit var mainContent: View
+    private lateinit var fullscreenContainer: FrameLayout
+    private lateinit var runningBanner: View
     private lateinit var urlInput: EditText
     private lateinit var statusText: TextView
     private lateinit var statusDot: View
     private lateinit var modeBadge: TextView
     private lateinit var toggleRunBtn: Button
+    private lateinit var rotateBtn: Button
     private lateinit var blackScreenOverlay: View
+    private lateinit var blackScreenTimer: TextView
 
     private val handler = Handler(Looper.getMainLooper())
     private var isRunning = false
+    private var runStartTimeMs = 0L
+    private var isManualLandscape = false
+    private var customView: View? = null
+    private var customViewCallback: WebChromeClient.CustomViewCallback? = null
     private var cachedInjectJs: String = ""
+    private var lastDropsJson: String = "[]"
+    private var lastDropsUpdatedText: String = "尚未扫描"
+    private var dropsDialog: AlertDialog? = null
+    private var dropsDialogContent: TextView? = null
 
     private val commandReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -57,6 +80,22 @@ class MainActivity : AppCompatActivity() {
     ) { granted ->
         if (!granted) {
             Toast.makeText(this, "未授予通知权限，OriginOS 后台保活效果会下降", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    // 每秒更新挂机时长显示，让状态非常明显
+    private val elapsedTimerRunnable = object : Runnable {
+        override fun run() {
+            if (isRunning && runStartTimeMs > 0L) {
+                val totalSec = ((System.currentTimeMillis() - runStartTimeMs) / 1000L).coerceAtLeast(0L)
+                val h = totalSec / 3600L
+                val m = (totalSec % 3600L) / 60L
+                val s = totalSec % 60L
+                val timeStr = String.format("%02d:%02d:%02d", h, m, s)
+                modeBadge.text = "挂机中 $timeStr"
+                blackScreenTimer.text = "●  正在挂直播  $timeStr"
+                handler.postDelayed(this, 1000L)
+            }
         }
     }
 
@@ -79,12 +118,17 @@ class MainActivity : AppCompatActivity() {
 
         streamWebView = findViewById(R.id.streamWebView)
         dropsWebView = findViewById(R.id.dropsWebView)
+        mainContent = findViewById(R.id.mainContent)
+        fullscreenContainer = findViewById(R.id.fullscreenContainer)
+        runningBanner = findViewById(R.id.runningBanner)
         urlInput = findViewById(R.id.urlInput)
         statusText = findViewById(R.id.statusText)
         statusDot = findViewById(R.id.statusDot)
         modeBadge = findViewById(R.id.modeBadge)
         toggleRunBtn = findViewById(R.id.toggleRunBtn)
+        rotateBtn = findViewById(R.id.rotateBtn)
         blackScreenOverlay = findViewById(R.id.blackScreenOverlay)
+        blackScreenTimer = findViewById(R.id.blackScreenTimer)
 
         cachedInjectJs = loadAssetScript("twitch_inject.js")
 
@@ -107,9 +151,32 @@ class MainActivity : AppCompatActivity() {
         }
 
         findViewById<Button>(R.id.dropsBtn).setOnClickListener {
+            showDropsDialog()
             dropsWebView.loadUrl(DROPS_INVENTORY_URL)
             updateStatus("正在检查 Drops 背包...")
         }
+
+        rotateBtn.setOnClickListener {
+            isManualLandscape = !isManualLandscape
+            requestedOrientation = if (isManualLandscape) {
+                rotateBtn.text = "竖屏"
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            } else {
+                rotateBtn.text = "横屏"
+                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        }
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                when {
+                    customView != null -> hideFullscreenView()
+                    blackScreenOverlay.visibility == View.VISIBLE -> blackScreenOverlay.visibility = View.GONE
+                    streamWebView.canGoBack() -> streamWebView.goBack()
+                    else -> finish()
+                }
+            }
+        })
 
         findViewById<Button>(R.id.blackScreenBtn).setOnClickListener {
             blackScreenOverlay.visibility = View.VISIBLE
@@ -180,11 +247,50 @@ class MainActivity : AppCompatActivity() {
                     updateStatus(text)
                     Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
                 }
+            },
+            onDropsSummary = { json ->
+                runOnUiThread {
+                    lastDropsJson = json
+                    val cal = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault())
+                        .format(java.util.Date())
+                    lastDropsUpdatedText = "上次扫描: $cal"
+                    refreshDropsDialogText()
+                }
             }
         )
         webView.addJavascriptInterface(bridge, "TwitchKeeperBridge")
 
-        webView.webChromeClient = WebChromeClient()
+        if (!isDropsView) {
+            webView.webChromeClient = object : WebChromeClient() {
+                override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                    if (view == null) {
+                        callback?.onCustomViewHidden()
+                        return
+                    }
+                    if (customView != null) {
+                        callback?.onCustomViewHidden()
+                        return
+                    }
+                    customView = view
+                    customViewCallback = callback
+                    fullscreenContainer.addView(view)
+                    fullscreenContainer.visibility = View.VISIBLE
+                    mainContent.visibility = View.GONE
+                    requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    WindowCompat.getInsetsController(window, window.decorView).apply {
+                        hide(WindowInsetsCompat.Type.systemBars())
+                        systemBarsBehavior =
+                            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    }
+                }
+
+                override fun onHideCustomView() {
+                    hideFullscreenView()
+                }
+            }
+        } else {
+            webView.webChromeClient = WebChromeClient()
+        }
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(
                 view: WebView?,
@@ -218,12 +324,16 @@ class MainActivity : AppCompatActivity() {
 
     private fun startKeeping() {
         isRunning = true
-        toggleRunBtn.text = "停止挂机"
+        runStartTimeMs = System.currentTimeMillis()
+        toggleRunBtn.text = "● 正在挂直播 · 点击停止"
         toggleRunBtn.backgroundTintList = ColorStateList.valueOf(0xFFC93B54.toInt())
+        runningBanner.setBackgroundColor(0xFF153828.toInt())
         statusDot.setBackgroundResource(R.drawable.bg_dot_running)
-        modeBadge.text = "挂机中"
+        modeBadge.text = "挂机中 00:00:00"
         modeBadge.setTextColor(ContextCompat.getColor(this, R.color.tk_green))
         KeeperService.start(this, "后台挂机运行中")
+        handler.removeCallbacks(elapsedTimerRunnable)
+        handler.post(elapsedTimerRunnable)
         handler.removeCallbacks(dropsPollRunnable)
         handler.postDelayed(dropsPollRunnable, 15_000L)
         updateStatus("已启动后台保活服务")
@@ -231,14 +341,107 @@ class MainActivity : AppCompatActivity() {
 
     private fun stopKeeping() {
         isRunning = false
+        runStartTimeMs = 0L
         toggleRunBtn.text = "开始挂机"
         toggleRunBtn.backgroundTintList = ColorStateList.valueOf(ContextCompat.getColor(this, R.color.tk_purple))
+        runningBanner.setBackgroundColor(ContextCompat.getColor(this, R.color.tk_surface_elevated))
         statusDot.setBackgroundResource(R.drawable.bg_dot_idle)
         modeBadge.text = "待机"
         modeBadge.setTextColor(ContextCompat.getColor(this, R.color.tk_cyan))
+        blackScreenTimer.text = "●  24/7 黑屏省电挂机中"
+        handler.removeCallbacks(elapsedTimerRunnable)
         handler.removeCallbacks(dropsPollRunnable)
         KeeperService.stop(this)
         updateStatus("已停止后台保活")
+    }
+
+    private fun hideFullscreenView() {
+        if (customView != null) {
+            fullscreenContainer.removeView(customView)
+            customView = null
+        }
+        customViewCallback?.onCustomViewHidden()
+        customViewCallback = null
+        fullscreenContainer.visibility = View.GONE
+        mainContent.visibility = View.VISIBLE
+        if (!isManualLandscape) {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+        WindowCompat.getInsetsController(window, window.decorView)
+            .show(WindowInsetsCompat.Type.systemBars())
+    }
+
+    private fun showDropsDialog() {
+        val density = resources.displayMetrics.density
+        val pad = (18 * density).toInt()
+        val scroll = ScrollView(this)
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, (12 * density).toInt(), pad, (8 * density).toInt())
+        }
+        val textView = TextView(this).apply {
+            textSize = 13.5f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tk_text_primary))
+            setLineSpacing(4 * density, 1.0f)
+        }
+        dropsDialogContent = textView
+        container.addView(textView)
+        scroll.addView(container)
+        refreshDropsDialogText()
+
+        dropsDialog = MaterialAlertDialogBuilder(this)
+            .setTitle("Drops 掉宝进度")
+            .setView(scroll)
+            .setPositiveButton("刷新扫描") { _, _ ->
+                dropsWebView.loadUrl(DROPS_INVENTORY_URL)
+                updateStatus("正在重新扫描 Drops 背包...")
+                Toast.makeText(this, "后台正在扫描，稍候再点「查掉宝」查看最新进度", Toast.LENGTH_SHORT).show()
+            }
+            .setNeutralButton("打开背包页") { _, _ ->
+                urlInput.setText(DROPS_INVENTORY_URL)
+                streamWebView.loadUrl(DROPS_INVENTORY_URL)
+            }
+            .setNegativeButton("关闭", null)
+            .setOnDismissListener {
+                dropsDialog = null
+                dropsDialogContent = null
+            }
+            .show()
+    }
+
+    private fun refreshDropsDialogText() {
+        val tv = dropsDialogContent ?: return
+        val sb = StringBuilder()
+        sb.append(lastDropsUpdatedText).append("\n\n")
+        try {
+            val arr = JSONArray(lastDropsJson)
+            if (arr.length() == 0) {
+                sb.append("暂未检测到带进度的掉宝奖励。\n\n")
+                sb.append("可能原因：\n")
+                sb.append("• 后台页面还在加载中（等 5~10 秒）\n")
+                sb.append("• 尚未在当前 App 里登录 Twitch\n")
+                sb.append("• 当前没有正在进行中的掉宝活动\n\n")
+                sb.append("提示：点下方「打开背包页」可直接查看原始页面。")
+            } else {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val name = obj.optString("name", "Drops 奖励")
+                    val progress = obj.optString("progress", "")
+                    val status = obj.optString("status", "进行中")
+                    val badge = when (status) {
+                        "可领取" -> "🎁 [可领取]"
+                        "已领取" -> "✅ [已领取]"
+                        else -> "⏳ [进行中]"
+                    }
+                    sb.append("$badge  $name")
+                    if (progress.isNotEmpty()) sb.append("  —  $progress")
+                    sb.append("\n\n")
+                }
+            }
+        } catch (_: Exception) {
+            sb.append("正在扫描中，请稍候...")
+        }
+        tv.text = sb.toString().trimEnd()
     }
 
     private fun showKeeperSettingsDialog() {
@@ -346,6 +549,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacks(elapsedTimerRunnable)
         handler.removeCallbacks(dropsPollRunnable)
         try {
             unregisterReceiver(commandReceiver)

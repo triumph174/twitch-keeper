@@ -1,0 +1,14 @@
+<resources>
+    <color name="ic_launcher_background">#211347</color>
+    <color name="tk_bg">#0C0B14</color>
+    <color name="tk_surface">#161326</color>
+    <color name="tk_surface_elevated">#1F1B33</color>
+    <color name="tk_stroke">#2E284B</color>
+    <color name="tk_purple">#9146FF</color>
+    <color name="tk_purple_dark">#6E2FD4</color>
+    <color name="tk_cyan">#38D4E8</color>
+    <color name="tk_green">#2ED573</color>
+    <color name="tk_gold">#F5C84B</color>
+    <color name="tk_text_primary">#F4F2FA</color>
+    <color name="tk_text_secondary">#9E98B5</color>
+</resources>

@@ -1,60 +1,109 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#0E0E10">
+    android:background="@color/tk_bg">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:orientation="vertical">
 
-        <!-- 顶部地址栏 -->
+        <!-- 顶部圆角地址栏 -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:background="#18181B"
+            android:background="@color/tk_surface"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:padding="8dp">
+            android:paddingHorizontal="10dp"
+            android:paddingTop="10dp"
+            android:paddingBottom="8dp">
+
+            <ImageView
+                android:layout_width="30dp"
+                android:layout_height="30dp"
+                android:layout_marginEnd="8dp"
+                android:contentDescription="@string/app_name"
+                android:scaleType="centerCrop"
+                android:src="@mipmap/ic_launcher_round" />
 
             <EditText
                 android:id="@+id/urlInput"
                 android:layout_width="0dp"
-                android:layout_height="40dp"
+                android:layout_height="38dp"
                 android:layout_weight="1"
-                android:background="#26262C"
+                android:background="@drawable/bg_url_input"
                 android:hint="输入频道名或 Twitch 链接"
                 android:imeOptions="actionGo"
                 android:inputType="textUri"
-                android:paddingHorizontal="10dp"
+                android:paddingHorizontal="12dp"
                 android:singleLine="true"
-                android:textColor="#EFEFF1"
-                android:textColorHint="#8A8A93"
+                android:textColor="@color/tk_text_primary"
+                android:textColorHint="@color/tk_text_secondary"
                 android:textSize="13sp" />
 
-            <Button
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/goBtn"
                 android:layout_width="wrap_content"
-                android:layout_height="40dp"
-                android:layout_marginStart="6dp"
+                android:layout_height="38dp"
+                android:layout_marginStart="8dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:paddingHorizontal="14dp"
                 android:text="打开"
-                android:textSize="12sp" />
+                android:textColor="#FFFFFF"
+                android:textSize="12sp"
+                app:backgroundTint="@color/tk_purple"
+                app:cornerRadius="10dp" />
         </LinearLayout>
 
-        <!-- 状态栏 -->
-        <TextView
-            android:id="@+id/statusText"
+        <!-- 状态指示条 -->
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:background="#1F1F23"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:paddingHorizontal="10dp"
-            android:paddingVertical="4dp"
-            android:text="就绪：先登录 Twitch 并打开目标直播间"
-            android:textColor="#ADADB8"
-            android:textSize="11sp" />
+            android:background="@color/tk_surface_elevated"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="6dp">
+
+            <View
+                android:id="@+id/statusDot"
+                android:layout_width="8dp"
+                android:layout_height="8dp"
+                android:layout_marginEnd="8dp"
+                android:background="@drawable/bg_dot_idle" />
+
+            <TextView
+                android:id="@+id/statusText"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="就绪：先登录 Twitch 并打开目标直播间"
+                android:textColor="@color/tk_text_secondary"
+                android:textSize="11.5sp" />
+
+            <TextView
+                android:id="@+id/modeBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:text="待机"
+                android:textColor="@color/tk_cyan"
+                android:textSize="10.5sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- 分割线 -->
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@color/tk_stroke" />
 
         <!-- 主直播间 WebView -->
         <WebView
@@ -70,70 +119,86 @@
             android:layout_height="1dp"
             android:alpha="0.01" />
 
+        <!-- 顶部分割线 -->
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@color/tk_stroke" />
+
         <!-- 底部快捷控制栏 -->
         <HorizontalScrollView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:background="#18181B"
+            android:background="@color/tk_surface"
             android:scrollbars="none">
 
             <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:padding="6dp">
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="10dp">
 
-                <Button
+                <com.google.android.material.button.MaterialButton
                     android:id="@+id/toggleRunBtn"
                     android:layout_width="wrap_content"
                     android:layout_height="40dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="16dp"
                     android:text="开始挂机"
-                    android:textSize="12sp" />
+                    android:textColor="#FFFFFF"
+                    android:textSize="12.5sp"
+                    android:textStyle="bold"
+                    app:backgroundTint="@color/tk_purple"
+                    app:cornerRadius="12dp" />
 
-                <Button
-                    android:id="@+id/reloadBtn"
-                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/settingsBtn"
+                    style="@style/Widget.TwitchKeeper.ActionChip"
                     android:layout_width="wrap_content"
-                    android:layout_height="40dp"
-                    android:layout_marginStart="6dp"
-                    android:text="刷新"
-                    android:textColor="#EFEFF1"
-                    android:textSize="12sp" />
+                    android:layout_height="38dp"
+                    android:layout_marginStart="8dp"
+                    android:text="挂机开关" />
 
-                <Button
+                <com.google.android.material.button.MaterialButton
                     android:id="@+id/dropsBtn"
-                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    style="@style/Widget.TwitchKeeper.ActionChip"
                     android:layout_width="wrap_content"
-                    android:layout_height="40dp"
-                    android:layout_marginStart="6dp"
-                    android:text="查掉宝"
-                    android:textColor="#EFEFF1"
-                    android:textSize="12sp" />
+                    android:layout_height="38dp"
+                    android:layout_marginStart="8dp"
+                    android:text="查掉宝" />
 
-                <Button
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/reloadBtn"
+                    style="@style/Widget.TwitchKeeper.ActionChip"
+                    android:layout_width="wrap_content"
+                    android:layout_height="38dp"
+                    android:layout_marginStart="8dp"
+                    android:text="刷新" />
+
+                <com.google.android.material.button.MaterialButton
                     android:id="@+id/blackScreenBtn"
-                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    style="@style/Widget.TwitchKeeper.ActionChip"
                     android:layout_width="wrap_content"
-                    android:layout_height="40dp"
-                    android:layout_marginStart="6dp"
-                    android:text="黑屏省电"
-                    android:textColor="#EFEFF1"
-                    android:textSize="12sp" />
+                    android:layout_height="38dp"
+                    android:layout_marginStart="8dp"
+                    android:text="黑屏省电" />
 
-                <Button
+                <com.google.android.material.button.MaterialButton
                     android:id="@+id/batteryBtn"
-                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    style="@style/Widget.TwitchKeeper.ActionChip"
                     android:layout_width="wrap_content"
-                    android:layout_height="40dp"
-                    android:layout_marginStart="6dp"
-                    android:text="保活设置"
-                    android:textColor="#EFEFF1"
-                    android:textSize="12sp" />
+                    android:layout_height="38dp"
+                    android:layout_marginStart="8dp"
+                    android:text="保活设置" />
             </LinearLayout>
         </HorizontalScrollView>
     </LinearLayout>
 
-    <!-- 黑屏省电遮罩（长按退出） -->
+    <!-- 纯黑 OLED 省电遮罩（长按退出） -->
     <FrameLayout
         android:id="@+id/blackScreenOverlay"
         android:layout_width="match_parent"
@@ -143,13 +208,28 @@
         android:focusable="true"
         android:visibility="gone">
 
-        <TextView
+        <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
-            android:text="挂机黑屏省电中\n长按屏幕任意位置退出"
-            android:textAlignment="center"
-            android:textColor="#333333"
-            android:textSize="14sp" />
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="●  24/7 黑屏省电挂机中"
+                android:textColor="#2A2440"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="长按屏幕任意位置退出"
+                android:textColor="#1F1C2B"
+                android:textSize="12sp" />
+        </LinearLayout>
     </FrameLayout>
 </FrameLayout>

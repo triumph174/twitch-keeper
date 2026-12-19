@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -25,6 +26,7 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
 class MainActivity : AppCompatActivity() {
 
@@ -32,6 +34,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var dropsWebView: WebView
     private lateinit var urlInput: EditText
     private lateinit var statusText: TextView
+    private lateinit var statusDot: View
+    private lateinit var modeBadge: TextView
     private lateinit var toggleRunBtn: Button
     private lateinit var blackScreenOverlay: View
 
@@ -77,6 +81,8 @@ class MainActivity : AppCompatActivity() {
         dropsWebView = findViewById(R.id.dropsWebView)
         urlInput = findViewById(R.id.urlInput)
         statusText = findViewById(R.id.statusText)
+        statusDot = findViewById(R.id.statusDot)
+        modeBadge = findViewById(R.id.modeBadge)
         toggleRunBtn = findViewById(R.id.toggleRunBtn)
         blackScreenOverlay = findViewById(R.id.blackScreenOverlay)
 
@@ -116,6 +122,10 @@ class MainActivity : AppCompatActivity() {
 
         findViewById<Button>(R.id.batteryBtn).setOnClickListener {
             OriginOSGuideHelper.showGuideDialog(this)
+        }
+
+        findViewById<Button>(R.id.settingsBtn).setOnClickListener {
+            showKeeperSettingsDialog()
         }
 
         toggleRunBtn.setOnClickListener {
@@ -205,6 +215,10 @@ class MainActivity : AppCompatActivity() {
     private fun startKeeping() {
         isRunning = true
         toggleRunBtn.text = "停止挂机"
+        toggleRunBtn.backgroundTintList = ColorStateList.valueOf(0xFFC93B54.toInt())
+        statusDot.setBackgroundResource(R.drawable.bg_dot_running)
+        modeBadge.text = "挂机中"
+        modeBadge.setTextColor(ContextCompat.getColor(this, R.color.tk_green))
         KeeperService.start(this, "后台挂机运行中")
         handler.removeCallbacks(dropsPollRunnable)
         handler.postDelayed(dropsPollRunnable, 15_000L)
@@ -214,9 +228,49 @@ class MainActivity : AppCompatActivity() {
     private fun stopKeeping() {
         isRunning = false
         toggleRunBtn.text = "开始挂机"
+        toggleRunBtn.backgroundTintList = ColorStateList.valueOf(ContextCompat.getColor(this, R.color.tk_purple))
+        statusDot.setBackgroundResource(R.drawable.bg_dot_idle)
+        modeBadge.text = "待机"
+        modeBadge.setTextColor(ContextCompat.getColor(this, R.color.tk_cyan))
         handler.removeCallbacks(dropsPollRunnable)
         KeeperService.stop(this)
         updateStatus("已停止后台保活")
+    }
+
+    private fun showKeeperSettingsDialog() {
+        val prefs = getSharedPreferences(KeeperService.PREFS_NAME, Context.MODE_PRIVATE)
+        val labels = arrayOf(
+            "自动切换最低画质（160p 省流）",
+            "自动静音播放器",
+            "自动扫描并领取 Drops 掉宝",
+            "启用 24 小时 WakeLock 自动续期保活"
+        )
+        val checked = booleanArrayOf(
+            prefs.getBoolean(KeeperService.KEY_LOW_QUALITY, true),
+            prefs.getBoolean(KeeperService.KEY_AUTO_MUTE, true),
+            prefs.getBoolean(KeeperService.KEY_AUTO_CLAIM_DROPS, true),
+            prefs.getBoolean(KeeperService.KEY_WAKELOCK_ENABLED, true)
+        )
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle("挂机功能开关")
+            .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
+                checked[which] = isChecked
+            }
+            .setPositiveButton("保存并生效") { _, _ ->
+                prefs.edit()
+                    .putBoolean(KeeperService.KEY_LOW_QUALITY, checked[0])
+                    .putBoolean(KeeperService.KEY_AUTO_MUTE, checked[1])
+                    .putBoolean(KeeperService.KEY_AUTO_CLAIM_DROPS, checked[2])
+                    .putBoolean(KeeperService.KEY_WAKELOCK_ENABLED, checked[3])
+                    .apply()
+                if (isRunning) {
+                    KeeperService.setWakeLockEnabled(this, checked[3])
+                }
+                Toast.makeText(this, "已保存，刷新直播间后新设置立即生效", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("取消", null)
+            .show()
     }
 
     private fun reloadStream(reason: String) {

@@ -9,7 +9,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 
@@ -23,6 +25,18 @@ class KeeperService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var currentStatusText: String = "准备中..."
+    private val serviceHandler = Handler(Looper.getMainLooper())
+    private var wakeLockEnabled = true
+
+    // 每 6 小时自动续期 WakeLock，支持 24/7 连续挂机不因 12 小时超时失效
+    private val wakeLockRenewRunnable = object : Runnable {
+        override fun run() {
+            if (wakeLockEnabled) {
+                acquireWakeLockInternal()
+                serviceHandler.postDelayed(this, WAKELOCK_RENEW_INTERVAL_MS)
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -137,29 +151,36 @@ class KeeperService : Service() {
 
     private fun acquireWakeLockIfEnabled() {
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        if (prefs.getBoolean(KEY_WAKELOCK_ENABLED, true)) {
-            setWakeLock(true)
-        }
+        setWakeLock(prefs.getBoolean(KEY_WAKELOCK_ENABLED, true))
     }
 
     private fun setWakeLock(enabled: Boolean) {
+        wakeLockEnabled = enabled
+        serviceHandler.removeCallbacks(wakeLockRenewRunnable)
         if (enabled) {
-            if (wakeLock == null) {
-                val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-                wakeLock = pm.newWakeLock(
-                    PowerManager.PARTIAL_WAKE_LOCK,
-                    "TwitchKeeper::KeepAliveWakeLock"
-                ).apply { setReferenceCounted(false) }
-            }
-            if (wakeLock?.isHeld == false) {
-                wakeLock?.acquire(12 * 60 * 60 * 1000L) // 单次最长 12 小时兜底释放
-            }
+            acquireWakeLockInternal()
+            serviceHandler.postDelayed(wakeLockRenewRunnable, WAKELOCK_RENEW_INTERVAL_MS)
         } else {
             releaseWakeLock()
         }
     }
 
+    private fun acquireWakeLockInternal() {
+        if (wakeLock == null) {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = pm.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK,
+                "TwitchKeeper::KeepAliveWakeLock"
+            ).apply { setReferenceCounted(false) }
+        }
+        try {
+            wakeLock?.acquire(WAKELOCK_TIMEOUT_MS)
+        } catch (_: Exception) {
+        }
+    }
+
     private fun releaseWakeLock() {
+        serviceHandler.removeCallbacks(wakeLockRenewRunnable)
         try {
             if (wakeLock?.isHeld == true) {
                 wakeLock?.release()
@@ -171,6 +192,8 @@ class KeeperService : Service() {
     companion object {
         const val CHANNEL_ID = "twitch_keeper_channel"
         const val NOTIFICATION_ID = 1001
+        private const val WAKELOCK_TIMEOUT_MS = 12 * 60 * 60 * 1000L
+        private const val WAKELOCK_RENEW_INTERVAL_MS = 6 * 60 * 60 * 1000L
 
         const val PREFS_NAME = "twitch_keeper_prefs"
         const val KEY_WAKELOCK_ENABLED = "wakelock_enabled"

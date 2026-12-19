@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.TwitchKeeper" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">#9146FF</item>
+        <item name="colorPrimaryVariant">#6441A5</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="android:statusBarColor">#0E0E10</item>
+        <item name="android:navigationBarColor">#0E0E10</item>
+    </style>
+</resources>

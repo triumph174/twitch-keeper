@@ -1,0 +1,278 @@
+package com.example.twitchkeeper
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.View
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.EditText
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var streamWebView: WebView
+    private lateinit var dropsWebView: WebView
+    private lateinit var urlInput: EditText
+    private lateinit var statusText: TextView
+    private lateinit var toggleRunBtn: Button
+    private lateinit var blackScreenOverlay: View
+
+    private val handler = Handler(Looper.getMainLooper())
+    private var isRunning = false
+    private var cachedInjectJs: String = ""
+
+    private val commandReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.getStringExtra(KeeperService.EXTRA_COMMAND)) {
+                KeeperService.CMD_STOP -> stopKeeping()
+                KeeperService.CMD_RELOAD -> reloadStream("通知栏手动刷新")
+            }
+        }
+    }
+
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (!granted) {
+            Toast.makeText(this, "未授予通知权限，OriginOS 后台保活效果会下降", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    // 定时刷新隐藏的 Drops 背包页（默认每 5 分钟）
+    private val dropsPollRunnable = object : Runnable {
+        override fun run() {
+            if (isRunning) {
+                val prefs = getSharedPreferences(KeeperService.PREFS_NAME, Context.MODE_PRIVATE)
+                if (prefs.getBoolean(KeeperService.KEY_AUTO_CLAIM_DROPS, true)) {
+                    dropsWebView.loadUrl(DROPS_INVENTORY_URL)
+                }
+                handler.postDelayed(this, DROPS_POLL_INTERVAL_MS)
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+
+        streamWebView = findViewById(R.id.streamWebView)
+        dropsWebView = findViewById(R.id.dropsWebView)
+        urlInput = findViewById(R.id.urlInput)
+        statusText = findViewById(R.id.statusText)
+        toggleRunBtn = findViewById(R.id.toggleRunBtn)
+        blackScreenOverlay = findViewById(R.id.blackScreenOverlay)
+
+        cachedInjectJs = loadAssetScript("twitch_inject.js")
+
+        setupWebView(streamWebView, isDropsView = false)
+        setupWebView(dropsWebView, isDropsView = true)
+
+        val prefs = getSharedPreferences(KeeperService.PREFS_NAME, Context.MODE_PRIVATE)
+        val savedUrl = prefs.getString(KeeperService.KEY_CHANNEL_URL, DEFAULT_TWITCH_URL) ?: DEFAULT_TWITCH_URL
+        urlInput.setText(savedUrl)
+
+        findViewById<Button>(R.id.goBtn).setOnClickListener {
+            val url = normalizeUrl(urlInput.text.toString())
+            prefs.edit().putString(KeeperService.KEY_CHANNEL_URL, url).apply()
+            streamWebView.loadUrl(url)
+            updateStatus("正在加载: $url")
+        }
+
+        findViewById<Button>(R.id.reloadBtn).setOnClickListener {
+            reloadStream("手动刷新")
+        }
+
+        findViewById<Button>(R.id.dropsBtn).setOnClickListener {
+            dropsWebView.loadUrl(DROPS_INVENTORY_URL)
+            updateStatus("正在检查 Drops 背包...")
+        }
+
+        findViewById<Button>(R.id.blackScreenBtn).setOnClickListener {
+            blackScreenOverlay.visibility = View.VISIBLE
+        }
+
+        blackScreenOverlay.setOnLongClickListener {
+            blackScreenOverlay.visibility = View.GONE
+            true
+        }
+
+        findViewById<Button>(R.id.batteryBtn).setOnClickListener {
+            OriginOSGuideHelper.showGuideDialog(this)
+        }
+
+        toggleRunBtn.setOnClickListener {
+            if (isRunning) stopKeeping() else startKeeping()
+        }
+
+        val filter = IntentFilter(KeeperService.BROADCAST_COMMAND)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(commandReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(commandReceiver, filter)
+        }
+
+        requestNotificationPermissionIfNeeded()
+        streamWebView.loadUrl(savedUrl)
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun setupWebView(webView: WebView, isDropsView: Boolean) {
+        CookieManager.getInstance().apply {
+            setAcceptCookie(true)
+            setAcceptThirdPartyCookies(webView, true)
+        }
+
+        webView.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            databaseEnabled = true
+            mediaPlaybackRequiresUserGesture = false
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            cacheMode = WebSettings.LOAD_DEFAULT
+            // 使用桌面端 Chrome UA，方便 Twitch 完整渲染画质选择菜单和 Drops 背包
+            userAgentString = DESKTOP_UA
+        }
+
+        val bridge = TwitchJsBridge(
+            onStatus = { msg -> runOnUiThread { updateStatus(msg) } },
+            onRequestReload = { reason ->
+                runOnUiThread {
+                    if (!isDropsView && isRunning) reloadStream(reason)
+                }
+            },
+            onDropClaimed = { detail ->
+                runOnUiThread {
+                    val text = "已领取 Drops: $detail"
+                    updateStatus(text)
+                    Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+                }
+            }
+        )
+        webView.addJavascriptInterface(bridge, "TwitchKeeperBridge")
+
+        webView.webChromeClient = WebChromeClient()
+        webView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): Boolean = false
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                if (url?.contains("twitch.tv") == true && cachedInjectJs.isNotBlank()) {
+                    view?.evaluateJavascript(buildConfigSnippet(isDropsView) + "\n" + cachedInjectJs, null)
+                }
+            }
+        }
+    }
+
+    private fun buildConfigSnippet(isDropsView: Boolean): String {
+        val prefs = getSharedPreferences(KeeperService.PREFS_NAME, Context.MODE_PRIVATE)
+        val lowQuality = prefs.getBoolean(KeeperService.KEY_LOW_QUALITY, true)
+        val autoMute = prefs.getBoolean(KeeperService.KEY_AUTO_MUTE, true)
+        val autoClaim = prefs.getBoolean(KeeperService.KEY_AUTO_CLAIM_DROPS, true)
+        return """
+            window.__TK_CONFIG__ = {
+                isDropsPage: $isDropsView,
+                lowQuality: $lowQuality,
+                autoMute: $autoMute,
+                autoClaimDrops: $autoClaim,
+                stallTimeoutSec: 60
+            };
+        """.trimIndent()
+    }
+
+    private fun startKeeping() {
+        isRunning = true
+        toggleRunBtn.text = "停止挂机"
+        KeeperService.start(this, "后台挂机运行中")
+        handler.removeCallbacks(dropsPollRunnable)
+        handler.postDelayed(dropsPollRunnable, 15_000L)
+        updateStatus("已启动后台保活服务")
+    }
+
+    private fun stopKeeping() {
+        isRunning = false
+        toggleRunBtn.text = "开始挂机"
+        handler.removeCallbacks(dropsPollRunnable)
+        KeeperService.stop(this)
+        updateStatus("已停止后台保活")
+    }
+
+    private fun reloadStream(reason: String) {
+        updateStatus("刷新直播间: $reason")
+        streamWebView.reload()
+    }
+
+    private fun updateStatus(text: String) {
+        statusText.text = text
+        if (isRunning) {
+            KeeperService.updateStatus(this, text)
+        }
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED
+            ) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    private fun normalizeUrl(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return DEFAULT_TWITCH_URL
+        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return trimmed
+        if (trimmed.contains("twitch.tv")) return "https://$trimmed"
+        return "https://www.twitch.tv/$trimmed"
+    }
+
+    private fun loadAssetScript(fileName: String): String {
+        return try {
+            assets.open(fileName).bufferedReader().use { it.readText() }
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(dropsPollRunnable)
+        try {
+            unregisterReceiver(commandReceiver)
+        } catch (_: Exception) {
+        }
+        streamWebView.destroy()
+        dropsWebView.destroy()
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val DEFAULT_TWITCH_URL = "https://www.twitch.tv/"
+        private const val DROPS_INVENTORY_URL = "https://www.twitch.tv/drops/inventory"
+        private const val DROPS_POLL_INTERVAL_MS = 5 * 60 * 1000L
+        private const val DESKTOP_UA =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+    }
+}
